@@ -1,5 +1,7 @@
 # 📤 Android Auto Uploader to S3-Compatible Storage (Termux + rclone)
 
+🇮🇹 [Versione italiana](README.it.md)
+
 Uploads the photos and videos in your Android Camera folder to an S3-compatible
 storage (Cubbit, Wasabi, Backblaze B2, MinIO…) or any other rclone backend,
 organized in `year/month` folders. Runs in [Termux](https://termux.dev) with plain `sh`.
