@@ -1,52 +1,95 @@
-📤 Android Auto Uploader to S3-Compatible Storage (Cubbit, etc.) via rclone (Termux-based)
+# 📤 Android Auto Uploader to S3-Compatible Storage (Termux + rclone)
 
-This script scans your Android device's Camera folder and automatically uploads all media files (photos, videos, etc.) to a remote S3-compatible storage, such as Cubbit, organized by year/month
-It is designed to run on Termux using rclone.
-🔧 Features
+Uploads the photos and videos in your Android Camera folder to an S3-compatible
+storage (Cubbit, Wasabi, Backblaze B2, MinIO…) or any other rclone backend,
+organized in `year/month` folders. Runs in [Termux](https://termux.dev) with plain `sh`.
 
-    ✅ Dry-run mode: simulate uploads before actually copying
+## 🔧 Features
 
-    📅 Organizes files by modification date (year/month)
+- ♻️ **Incremental**: files already on the remote are skipped (rclone compares checksums, nothing is downloaded)
+- 📅 Organizes files by **capture date** (`2025/04/`, `2025/05/`…), even after a backup restore:
+  date in the file name → EXIF/video metadata (with `exiftool`) → modification time as last resort
+- ⚡ One rclone call per month instead of one per file: much faster on large galleries
+- 🧪 Dry-run mode (`-n`)
+- 🧾 Appends a history of every run to a log file
+- 📶 Optional Wi-Fi-only mode, lock against concurrent runs, wake-lock during upload
+- ⚙️ Configurable via config file or environment variables: no need to edit the script
 
-    ♻️ Skips files already uploaded (based on size/checksum)
+## 🚀 Setup
 
-    🧾 Logs successfully uploaded files
+```sh
+pkg install rclone exiftool   # termux-api too, for WIFI_ONLY / wake-lock
+termux-setup-storage          # grant access to /sdcard
+rclone config                 # create a remote, e.g. "s3remote" (type s3, provider Other/Cubbit…)
+curl -LO https://raw.githubusercontent.com/Supersimmons/rcloneS3termux/main/sync.sh
+chmod +x sync.sh
+```
 
-    🐚 Compatible with sh (Bourne shell) – works in Termux without requiring bash
+Create `~/.config/rclone-s3-uploader.conf`:
 
-🗃 Compatible with
+```sh
+DEST="s3remote:your-bucket/folder"
+# SRC="$HOME/storage/dcim/Camera"
+# LOG_FILE="$HOME/storage/shared/upload_log.txt"
+# WIFI_ONLY=1
+# USE_EXIF=0                   # don't read metadata (faster, needs no exiftool)
+# COMPARE="--size-only"        # faster: skips reading local files for checksums
+# RCLONE_EXTRA="--transfers=2 --bwlimit=2M"
+```
 
-    ✅ Cubbit S3
+Any of these can also be passed as environment variables, e.g. `DEST=other:bucket ./sync.sh`.
 
-    ✅ Any S3-compatible service (Wasabi, Backblaze B2, MinIO, etc.)
+## ▶️ Usage
 
-    ✅ Also works with any rclone-supported backend (Google Drive, Dropbox, etc.) by editing the dest_base value
+```sh
+./sync.sh -n    # dry-run: show what would be uploaded
+./sync.sh       # upload
+./sync.sh -h    # help
+```
 
-📁 Folder Structure Example
+Example output:
 
-```s3remote:your-bucket/folder/
+```
+🔍 Scanning /data/data/com.termux/files/home/storage/dcim/Camera ...
+📂 2025/04: 312 file(s) → s3remote:your-bucket/folder/2025/04/
+📂 2025/05: 128 file(s) → s3remote:your-bucket/folder/2025/05/
+✅ Done: 2 file(s) uploaded to s3remote:your-bucket/folder/ (scanned: 440)
+```
+
+Resulting layout:
+
+```
+s3remote:your-bucket/folder/
 ├── 2025/
 │   ├── 04/
 │   └── 05/
 ```
-📄 Example Log Output
-```
-🔍 Scanning files...
-⬆️ Uploading IMG_20250426_141233.jpg → s3remote:your-bucket/folder/2025/04/
-⬆️ Uploading VID_20250501_102859.mp4 → s3remote:your-bucket/folder/2025/05/
-⏭️ File already exists with identical content: selfie_20250421.jpg
-✅ Upload completed: 2 file(s) uploaded to s3remote:your-bucket/folder/ (Files scanned: 3)
-```
-🚀 Requirements
 
-* Termux
-* rclone installed and configured with an S3-compatible remote
-* Access to your /DCIM/Camera folder on Android
-* Storage permissions granted in Termux:
-  <blockquote>Run: termux-setup-storage</blockquote>
-  
-🤝 Contributing
-Feel free to submit issues or pull requests.
+## ⏰ Run automatically
 
-📄 License
-This project is licensed under the MIT License.
+With Termux:API's job scheduler (every 6 hours, only on unmetered network, only while charging):
+
+```sh
+termux-job-scheduler --script ~/sync.sh --period-ms 21600000 \
+  --network unmetered --charging true --persisted true
+```
+
+Or with cron: `pkg install cronie && crontab -e`, then add `0 */6 * * * $HOME/sync.sh` and start `crond`.
+
+## ⚠️ Notes
+
+- The capture date comes first from the file name (`IMG_20250426_141233.jpg`, `PXL_…`,
+  `IMG-20250426-WA0001.jpg`, `Screenshot_2025-04-26-…`), then from EXIF/video metadata if
+  `exiftool` is installed, and only as a last resort from the modification time, which
+  changes when files are restored or copied. The run summary says how many files used each source.
+- Changing how dates are computed does not move files already on the remote: a file may be
+  uploaded again into its correct month while the old copy stays where it was.
+- This only *copies*: files are never deleted on the phone or on the remote.
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome.
+
+## 📄 License
+
+MIT
