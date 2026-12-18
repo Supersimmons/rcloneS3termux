@@ -23,6 +23,7 @@ DEST="${DEST:-s3remote:your-bucket/folder}"      # 🗂 remote base folder
 LOG_FILE="${LOG_FILE:-$HOME/storage/shared/upload_log.txt}"  # 🧾 history (appended)
 DRYRUN="${DRYRUN:-0}"                            # 1 = simulate
 WIFI_ONLY="${WIFI_ONLY:-0}"                      # 1 = run only on Wi-Fi (needs Termux:API)
+USE_EXIF="${USE_EXIF:-1}"                        # 1 = read capture date from metadata (needs exiftool)
 COMPARE="${COMPARE:---checksum}"                 # or --size-only (faster, fewer reads)
 RCLONE_EXTRA="${RCLONE_EXTRA:-}"                 # extra rclone flags, e.g. "--transfers=2"
 
@@ -62,16 +63,76 @@ trap 'rm -rf "$work"; rmdir "$lock" 2>/dev/null; command -v termux-wake-unlock >
 command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock || true
 
 # ---------------------------------------------------------------------------
-# 📅 Group files by year/month of modification time (one list per month)
+# 📅 Find the capture date of each file, in this order:
+#    1. date in the file name   (IMG_20250426_141233.jpg, PXL_…, IMG-20250426-WA0001…)
+#    2. EXIF / video metadata   (only if exiftool is installed: pkg install exiftool)
+#    3. file modification time  (last resort: changes after a restore!)
+# Result: $work/dated = "YYYY-MM|/full/path" lines
 # ---------------------------------------------------------------------------
 echo "🔍 Scanning $SRC ..."
-find "$SRC" -type f ! -name '.trashed-*' ! -name '.pending-*' | while IFS= read -r file; do
-    ym=$(date -r "$file" +%Y-%m)
-    printf '%s\n' "${file#"$SRC"/}" >> "$work/$ym.lst"
-done
-
-scanned=$(cat "$work"/*.lst 2>/dev/null | wc -l | tr -d ' ')
+find "$SRC" -type f ! -name '.trashed-*' ! -name '.pending-*' > "$work/all"
+scanned=$(wc -l < "$work/all" | tr -d ' ')
 [ "$scanned" -gt 0 ] || { echo "ℹ️ No files found."; exit 0; }
+
+max_year=$(( $(date +%Y) + 1 ))
+: > "$work/dated"; : > "$work/nodate"
+
+# 1. File name (one awk pass for all files)
+awk -v maxy="$max_year" -v dated="$work/dated" -v nodate="$work/nodate" '
+{
+    base = $0; sub(/.*\//, "", base)
+    if (match(base, /(^|[^0-9])(19|20)[0-9][0-9][-_.]?[01][0-9][-_.]?[0-3][0-9]/)) {
+        d = substr(base, RSTART, RLENGTH); gsub(/[^0-9]/, "", d); d = substr(d, length(d) - 7)
+        y = substr(d, 1, 4) + 0; m = substr(d, 5, 2) + 0; dd = substr(d, 7, 2) + 0
+        if (y >= 1990 && y <= maxy && m >= 1 && m <= 12 && dd >= 1 && dd <= 31) {
+            printf "%04d-%02d|%s\n", y, m, $0 > dated; next
+        }
+    }
+    print > nodate
+}' "$work/all"
+by_name=$(wc -l < "$work/dated" | tr -d ' ')
+
+# 2. EXIF (one exiftool call for all remaining files)
+by_exif=0
+if [ "$USE_EXIF" -eq 1 ] && [ -s "$work/nodate" ] && command -v exiftool >/dev/null 2>&1; then
+    echo "🏷  Reading metadata of $(wc -l < "$work/nodate" | tr -d ' ') file(s) without a date in the name..."
+    exiftool -q -q -m -f -api QuickTimeUTC -charset filename=utf8 -d '%Y-%m' \
+        -p '$DateTimeOriginal|$CreateDate|$Directory/$FileName' -@ "$work/nodate" \
+        > "$work/exif" 2>/dev/null || true
+    before=$(wc -l < "$work/dated")
+    awk -v maxy="$max_year" -v dated="$work/dated" -v rest="$work/rest" '
+    function ok(v) { return v ~ /^[12][0-9][0-9][0-9]-[01][0-9]$/ && substr(v,1,4)+0 >= 1990 && substr(v,1,4)+0 <= maxy }
+    {
+        a = index($0, "|"); dto = substr($0, 1, a - 1); r = substr($0, a + 1)
+        b = index(r, "|");  cd = substr(r, 1, b - 1);   path = substr(r, b + 1)
+        if (ok(dto))     print dto "|" path >> dated
+        else if (ok(cd)) print cd  "|" path >> dated
+        else             print path > rest
+    }' "$work/exif"
+    by_exif=$(( $(wc -l < "$work/dated") - before ))
+    # files exiftool could not read at all also fall back to mtime
+    sed 's/^[^|]*|[^|]*|//' "$work/exif" | LC_ALL=C sort > "$work/seen"
+    LC_ALL=C sort "$work/nodate" | LC_ALL=C comm -23 - "$work/seen" >> "$work/rest"
+    mv "$work/rest" "$work/nodate"
+fi
+
+# 3. Modification time
+by_mtime=0
+while IFS= read -r file; do
+    printf '%s|%s\n' "$(date -r "$file" +%Y-%m)" "$file" >> "$work/dated"
+    by_mtime=$((by_mtime+1))
+done < "$work/nodate"
+
+echo "📅 Dates: $by_name from file name, $by_exif from metadata, $by_mtime from modification time"
+[ "$by_mtime" -eq 0 ] || [ "$USE_EXIF" -eq 0 ] || command -v exiftool >/dev/null 2>&1 \
+    || echo "💡 Install exiftool (pkg install exiftool) to date those $by_mtime file(s) by their metadata"
+
+# One list of relative paths per month
+awk -v src="$SRC/" -v dir="$work" '{
+    ym = substr($0, 1, 7); p = substr($0, 9)
+    if (index(p, src) == 1) p = substr(p, length(src) + 1)
+    print p > (dir "/" ym ".lst")
+}' "$work/dated"
 
 # ---------------------------------------------------------------------------
 # ⬆️ One rclone call per month: rclone itself skips files already uploaded

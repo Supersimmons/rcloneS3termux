@@ -7,7 +7,8 @@ organized in `year/month` folders. Runs in [Termux](https://termux.dev) with pla
 ## 🔧 Features
 
 - ♻️ **Incremental**: files already on the remote are skipped (rclone compares checksums, nothing is downloaded)
-- 📅 Organizes files by modification date (`2025/04/`, `2025/05/`…)
+- 📅 Organizes files by **capture date** (`2025/04/`, `2025/05/`…), even after a backup restore:
+  date in the file name → EXIF/video metadata (with `exiftool`) → modification time as last resort
 - ⚡ One rclone call per month instead of one per file: much faster on large galleries
 - 🧪 Dry-run mode (`-n`)
 - 🧾 Appends a history of every run to a log file
@@ -17,7 +18,7 @@ organized in `year/month` folders. Runs in [Termux](https://termux.dev) with pla
 ## 🚀 Setup
 
 ```sh
-pkg install rclone            # termux-api too, for WIFI_ONLY / wake-lock
+pkg install rclone exiftool   # termux-api too, for WIFI_ONLY / wake-lock
 termux-setup-storage          # grant access to /sdcard
 rclone config                 # create a remote, e.g. "s3remote" (type s3, provider Other/Cubbit…)
 curl -LO https://raw.githubusercontent.com/Supersimmons/rcloneS3termux/main/sync.sh
@@ -31,6 +32,7 @@ DEST="s3remote:your-bucket/folder"
 # SRC="$HOME/storage/dcim/Camera"
 # LOG_FILE="$HOME/storage/shared/upload_log.txt"
 # WIFI_ONLY=1
+# USE_EXIF=0                   # don't read metadata (faster, needs no exiftool)
 # COMPARE="--size-only"        # faster: skips reading local files for checksums
 # RCLONE_EXTRA="--transfers=2 --bwlimit=2M"
 ```
@@ -76,8 +78,12 @@ Or with cron: `pkg install cronie && crontab -e`, then add `0 */6 * * * $HOME/sy
 
 ## ⚠️ Notes
 
-- Folders are based on the file **modification date**; if you restore or copy files,
-  that date may change.
+- The capture date comes first from the file name (`IMG_20250426_141233.jpg`, `PXL_…`,
+  `IMG-20250426-WA0001.jpg`, `Screenshot_2025-04-26-…`), then from EXIF/video metadata if
+  `exiftool` is installed, and only as a last resort from the modification time, which
+  changes when files are restored or copied. The run summary says how many files used each source.
+- Changing how dates are computed does not move files already on the remote: a file may be
+  uploaded again into its correct month while the old copy stays where it was.
 - This only *copies*: files are never deleted on the phone or on the remote.
 
 ## 🤝 Contributing
