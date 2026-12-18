@@ -68,6 +68,19 @@ s3remote:tuo-bucket/cartella/
 │   └── 05/
 ```
 
+## ✅ Verifica dell'upload
+
+Per controllare che ogni file del telefono sia davvero sul remote, usa lo script compagno
+[Rclone-Sync-Check](https://github.com/Supersimmons/Rclone-Sync-Check). Riconosce le cartelle
+`AAAA/MM/` e legge lo stesso file di configurazione, quindi non c'è altro da impostare:
+
+```sh
+curl -LO https://raw.githubusercontent.com/Supersimmons/Rclone-Sync-Check/main/sync_check.sh
+chmod +x sync_check.sh && ./sync_check.sh
+```
+
+Elenca i file mancanti sul remote o con dimensione diversa; rilanciando `sync.sh` vengono caricati.
+
 ## ⏰ Esecuzione automatica
 
 Con il job scheduler di Termux:API (ogni 6 ore, solo su rete non a consumo, solo in carica):
